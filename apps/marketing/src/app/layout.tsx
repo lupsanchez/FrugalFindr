@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getSiteUrl } from "@/lib/site";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://frugalfindr.com"),
+  metadataBase: new URL(getSiteUrl()),
   title: {
     default: "FrugalFindr — Yard Sales & Thrift Near You",
     template: "%s | FrugalFindr",
