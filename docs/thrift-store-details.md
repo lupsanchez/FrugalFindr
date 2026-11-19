@@ -164,13 +164,16 @@ The thrift detail screen (`app/thrift/[id].tsx`) displays:
   - Strict regex: `^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$` (prevents path traversal)
   - Validates `photoName` belongs to the listing's `place_id`
   - Rejects non-finite or out-of-range `maxWidth` values
-- **Rate limiting**: 10 requests/minute tracked in `edge_function_rate_limits` table
-  - Uses rightmost `x-forwarded-for` IP (Supabase's reliable client IP)
-  - Uses user ID for authenticated requests (higher trust)
+- **Rate limiting**: Per-endpoint limits tracked in `edge_function_rate_limits` table
+  - `store-details`: 30 requests/minute (~30 store views)
+  - `store-photo`: 120 requests/minute (~24 stores @ 5 photos each)
+  - Client IP from `cf-connecting-ip` header (Cloudflare's real client IP per [Deno Deploy docs](https://docs.deno.com/deploy/api/runtime-headers))
+  - Fallbacks: `x-real-ip`, then leftmost `x-forwarded-for`
   - Shared helper at `supabase/functions/_shared/rate-limit.ts`
   - Old rate limit rows cleaned up automatically (> 5 minutes old)
-  - Applied to both `store-details` and `store-photo` endpoints
-- **JWT verification disabled**: Set `verify_jwt = false` in `supabase/config.toml` for both functions
+- **Photo caching**: Client-side caching via `Cache-Control: public, max-age=86400, immutable` prevents refetches on re-renders
+- **Photo limit**: 5 photos per listing (down from 10) to stay within rate limits
+- **JWT verification disabled**: Set in `[functions.<name>]` section of `supabase/config.toml` per [Supabase CLI config reference](https://supabase.com/docs/guides/local-development/cli/config)
   - `store-photo`: `<Image>` tags can't send Authorization headers
   - `store-details`: Supports anonymous browsing of active listings
   - Security relies on validation + rate limiting + place_id verification
@@ -193,7 +196,11 @@ Since Google's terms prohibit persistent caching of Places content:
   - Browsers and CDNs cache per the header
   - This is permitted client-side caching
 - **Photo caching**: `Cache-Control: public, max-age=86400, immutable` (24 hours) on photos
-- **Rate limiting**: Prevents abuse loops (10 req/min per IP)
+  - Client-side caching prevents refetches on re-renders
+- **Photo limit**: 5 photos per listing (balances user experience with API costs and rate limits)
+- **Rate limiting**: Prevents abuse loops
+  - `store-details`: 30 req/min (normal browsing ~1 store every 2 seconds)
+  - `store-photo`: 120 req/min (24 stores @ 5 photos each)
 - **Field masks**: Request only the fields displayed to minimize SKU costs
 
 Places API (New) field-based pricing varies by SKU. Consult [Google's current pricing page](https://developers.google.com/maps/billing-and-pricing/pricing#places-new) for details.
@@ -201,9 +208,10 @@ Places API (New) field-based pricing varies by SKU. Consult [Google's current pr
 ## Limitations
 
 1. **No persistent cache**: Each view after the HTTP cache expires calls the API (cost vs. compliance tradeoff)
-2. **Anonymous rate limit**: 10 requests/minute per IP may limit rapid browsing
-3. **place_id lookup accuracy**: Text Search matches within 200m; false negatives possible for dense areas
-4. **Photo proxy bandwidth**: All photos proxied through edge function (consider Supabase bandwidth limits for high traffic)
+2. **Rate limits**: 30 store-details/min, 120 photos/min per IP (normal browsing is fine; rapid scraping blocked)
+3. **5 photos per listing**: Down from 10 to stay within rate limits and reduce costs
+4. **place_id lookup accuracy**: Text Search matches within 200m; false negatives possible for dense areas
+5. **Photo proxy bandwidth**: All photos proxied through edge function (consider Supabase bandwidth limits for high traffic)
 
 ## Future Enhancements
 

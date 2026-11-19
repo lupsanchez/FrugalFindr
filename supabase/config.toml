@@ -384,11 +384,11 @@ deno_version = 2
 
 # store-photo: Disable JWT verification (<Image> tags can't send Authorization headers)
 # Security: validation + rate limiting + place_id check prevent abuse
-[edge_runtime.store-photo]
+[functions.store-photo]
 verify_jwt = false
 
-# store-details: Enable JWT verification (supports both authenticated and anonymous users)
-[edge_runtime.store-details]
+# store-details: Disable JWT verification (supports anonymous browsing)
+[functions.store-details]
 verify_jwt = false
 
 # [edge_runtime.secrets]

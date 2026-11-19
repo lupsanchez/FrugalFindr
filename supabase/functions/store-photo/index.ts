@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { checkRateLimit, getUserIdFromRequest } from "../_shared/rate-limit.ts";
+import { checkRateLimit } from "../_shared/rate-limit.ts";
 
 const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -43,8 +43,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    const userId = getUserIdFromRequest(req);
-    const rateLimitResult = await checkRateLimit(supabase, "store-photo", req, userId);
+    const rateLimitResult = await checkRateLimit(supabase, "store-photo", req);
 
     if (!rateLimitResult.allowed) {
       return new Response("Rate limit exceeded. Try again in a minute.", {

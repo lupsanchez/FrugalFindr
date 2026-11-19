@@ -1,6 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { checkRateLimit, getUserIdFromRequest } from "../_shared/rate-limit.ts";
+import { checkRateLimit } from "../_shared/rate-limit.ts";
 
 const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -169,8 +169,7 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    const userId = getUserIdFromRequest(req);
-    const rateLimitResult = await checkRateLimit(supabase, "store-details", req, userId);
+    const rateLimitResult = await checkRateLimit(supabase, "store-details", req);
 
     if (!rateLimitResult.allowed) {
       return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in a minute." }), {
@@ -284,7 +283,7 @@ Deno.serve(async (req) => {
       priceLevel: placeDetails.priceLevel,
       openNow: placeDetails.currentOpeningHours?.openNow,
       hours: placeDetails.currentOpeningHours?.weekdayDescriptions,
-      photos: (placeDetails.photos?.slice(0, 10) || []).map((photo) => ({
+      photos: (placeDetails.photos?.slice(0, 5) || []).map((photo) => ({
         photoName: photo.name,
         width: photo.widthPx,
         height: photo.heightPx,
