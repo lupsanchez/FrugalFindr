@@ -141,15 +141,17 @@ export interface StoreDetails {
   website?: string;
   rating?: number;
   reviewCount?: number;
-  priceLevel?: number;
+  priceLevel?: string;
   openNow?: boolean;
   hours?: string[];
-  photos: Array<{ url: string; width: number; height: number }>;
+  photos: Array<{ photoName: string; width: number; height: number }>;
   reviews: Array<{
     author: string;
+    authorUri?: string;
     rating: number;
     text: string;
-    time: number;
+    publishTime?: string;
     relativeTime?: string;
   }>;
+  attribution: string;
 }

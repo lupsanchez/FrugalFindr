@@ -5,40 +5,47 @@ const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
+const REQUESTS_PER_MINUTE = 10;
+
 interface StoreDetailsRequest {
   listingId: string;
 }
 
-interface GooglePlaceDetails {
-  place_id: string;
-  name: string;
-  formatted_address?: string;
-  formatted_phone_number?: string;
-  international_phone_number?: string;
-  website?: string;
+interface PlacesNewDetail {
+  id: string;
+  displayName?: { text: string };
+  formattedAddress?: string;
+  internationalPhoneNumber?: string;
+  nationalPhoneNumber?: string;
+  websiteUri?: string;
   rating?: number;
-  user_ratings_total?: number;
-  price_level?: number;
-  opening_hours?: {
-    open_now?: boolean;
-    weekday_text?: string[];
-    periods?: Array<{
-      open: { day: number; time: string };
-      close?: { day: number; time: string };
-    }>;
+  userRatingCount?: number;
+  priceLevel?: string;
+  currentOpeningHours?: {
+    openNow?: boolean;
+    weekdayDescriptions?: string[];
   };
   photos?: Array<{
-    photo_reference: string;
-    height: number;
-    width: number;
+    name: string;
+    widthPx: number;
+    heightPx: number;
   }>;
   reviews?: Array<{
-    author_name: string;
-    rating: number;
-    text: string;
-    time: number;
-    relative_time_description?: string;
+    name: string;
+    relativePublishTimeDescription?: string;
+    rating?: number;
+    text?: { text: string };
+    authorAttribution?: {
+      displayName: string;
+      uri?: string;
+      photoUri?: string;
+    };
+    publishTime?: string;
   }>;
+  location?: {
+    latitude: number;
+    longitude: number;
+  };
 }
 
 interface NormalizedStoreDetails {
@@ -48,17 +55,130 @@ interface NormalizedStoreDetails {
   website?: string;
   rating?: number;
   reviewCount?: number;
-  priceLevel?: number;
+  priceLevel?: string;
   openNow?: boolean;
   hours?: string[];
-  photos: Array<{ url: string; width: number; height: number }>;
+  photos: Array<{ photoName: string; width: number; height: number }>;
   reviews: Array<{
     author: string;
+    authorUri?: string;
     rating: number;
     text: string;
-    time: number;
+    publishTime?: string;
     relativeTime?: string;
   }>;
+  attribution: string;
+}
+
+async function checkRateLimit(
+  supabase: ReturnType<typeof createClient>,
+  endpoint: string,
+  clientKey: string
+): Promise<boolean> {
+  const now = new Date();
+  const windowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
+
+  const { data: existing } = await supabase
+    .from("edge_function_rate_limits")
+    .select("request_count")
+    .eq("endpoint", endpoint)
+    .eq("client_key", clientKey)
+    .eq("window_start", windowStart.toISOString())
+    .single();
+
+  if (existing) {
+    if (existing.request_count >= REQUESTS_PER_MINUTE) {
+      return false;
+    }
+    await supabase
+      .from("edge_function_rate_limits")
+      .update({ request_count: existing.request_count + 1 })
+      .eq("endpoint", endpoint)
+      .eq("client_key", clientKey)
+      .eq("window_start", windowStart.toISOString());
+  } else {
+    await supabase.from("edge_function_rate_limits").insert({
+      endpoint,
+      client_key: clientKey,
+      request_count: 1,
+      window_start: windowStart.toISOString(),
+    });
+  }
+
+  return true;
+}
+
+function getClientKey(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    return forwarded.split(",")[0].trim();
+  }
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) {
+    return realIp;
+  }
+  return "unknown";
+}
+
+async function lookupPlaceId(
+  supabase: ReturnType<typeof createClient>,
+  listingId: string,
+  name: string,
+  address: string,
+  city: string,
+  state: string,
+  lat: number,
+  lng: number
+): Promise<string | null> {
+  const query = `${name}, ${address}, ${city}, ${state}`;
+  const url = "https://places.googleapis.com/v1/places:searchText";
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": GOOGLE_PLACES_API_KEY,
+      "X-Goog-FieldMask": "places.id,places.displayName,places.location",
+    },
+    body: JSON.stringify({
+      textQuery: query,
+      locationBias: {
+        circle: {
+          center: { latitude: lat, longitude: lng },
+          radius: 100,
+        },
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    console.error("Text Search failed:", response.status, await response.text());
+    return null;
+  }
+
+  const data = await response.json();
+  const places = data.places || [];
+
+  if (places.length === 0) {
+    return null;
+  }
+
+  const topResult = places[0];
+  const distance = Math.sqrt(
+    Math.pow((topResult.location.latitude - lat) * 111000, 2) +
+      Math.pow((topResult.location.longitude - lng) * 111000, 2)
+  );
+
+  if (distance > 200) {
+    console.log(`Place match too far: ${distance}m`);
+    return null;
+  }
+
+  const placeId = topResult.id;
+  await supabase.from("thrift_listings").update({ place_id: placeId }).eq("id", listingId);
+
+  console.log(`Stored place_id ${placeId} for listing ${listingId}`);
+  return placeId;
 }
 
 Deno.serve(async (req) => {
@@ -88,27 +208,25 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Create Supabase client with service role
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    // Check cache first
-    const { data: cached, error: cacheError } = await supabase
-      .from("thrift_store_details_cache")
-      .select("details_json, expires_at")
-      .eq("thrift_listing_id", listingId)
-      .single();
+    const clientKey = getClientKey(req);
+    const allowed = await checkRateLimit(supabase, "store-details", clientKey);
 
-    if (!cacheError && cached && new Date(cached.expires_at) > new Date()) {
-      console.log(`Cache hit for listing ${listingId}`);
-      return new Response(JSON.stringify(cached.details_json), {
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    if (!allowed) {
+      return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in a minute." }), {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json",
+          "Access-Control-Allow-Origin": "*",
+          "Retry-After": "60",
+        },
       });
     }
 
-    // Fetch thrift listing to get place_id
     const { data: listing, error: listingError } = await supabase
       .from("thrift_listings")
-      .select("id, place_id, name, status")
+      .select("id, place_id, name, address_line, city, state, status")
       .eq("id", listingId)
       .single();
 
@@ -119,47 +237,74 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (!listing.place_id) {
-      return new Response(
-        JSON.stringify({
-          error: "No place_id associated with this listing",
-          message: "This listing doesn't have external store details available yet",
-        }),
-        {
-          status: 404,
-          headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-        }
-      );
+    let placeId = listing.place_id;
+
+    if (!placeId) {
+      const { data: fullListing } = await supabase
+        .from("thrift_listings")
+        .select("*")
+        .eq("id", listingId)
+        .single();
+
+      if (fullListing) {
+        const lat = fullListing.location?.coordinates?.[1] ?? 0;
+        const lng = fullListing.location?.coordinates?.[0] ?? 0;
+
+        placeId = await lookupPlaceId(
+          supabase,
+          listingId,
+          fullListing.name,
+          fullListing.address_line,
+          fullListing.city,
+          fullListing.state,
+          lat,
+          lng
+        );
+      }
+
+      if (!placeId) {
+        return new Response(
+          JSON.stringify({
+            error: "No place_id found",
+            message: "Store details unavailable for this listing",
+          }),
+          {
+            status: 404,
+            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+          }
+        );
+      }
     }
 
-    // Fetch from Google Places API
-    const fields = [
-      "place_id",
-      "name",
-      "formatted_address",
-      "formatted_phone_number",
-      "international_phone_number",
-      "website",
+    const fieldMask = [
+      "id",
+      "displayName",
+      "formattedAddress",
+      "internationalPhoneNumber",
+      "nationalPhoneNumber",
+      "websiteUri",
       "rating",
-      "user_ratings_total",
-      "price_level",
-      "opening_hours",
+      "userRatingCount",
+      "priceLevel",
+      "currentOpeningHours",
       "photos",
       "reviews",
     ].join(",");
 
-    const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${listing.place_id}&fields=${fields}&key=${GOOGLE_PLACES_API_KEY}`;
-    console.log(`Fetching store details for place ID: ${listing.place_id}`);
+    const detailsUrl = `https://places.googleapis.com/v1/places/${placeId}`;
+    const detailsResponse = await fetch(detailsUrl, {
+      headers: {
+        "X-Goog-Api-Key": GOOGLE_PLACES_API_KEY,
+        "X-Goog-FieldMask": fieldMask,
+      },
+    });
 
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (data.status !== "OK") {
-      console.error("Google Places API error:", data.status, data.error_message);
+    if (!detailsResponse.ok) {
+      console.error("Places API (New) error:", detailsResponse.status, await detailsResponse.text());
       return new Response(
         JSON.stringify({
-          error: `Google Places API error: ${data.status}`,
-          message: data.error_message || "Unknown error",
+          error: `Places API error: ${detailsResponse.status}`,
+          message: "Failed to fetch store details",
         }),
         {
           status: 400,
@@ -168,60 +313,42 @@ Deno.serve(async (req) => {
       );
     }
 
-    if (!data.result) {
-      return new Response(JSON.stringify({ error: "Store not found" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      });
-    }
+    const placeDetails = (await detailsResponse.json()) as PlacesNewDetail;
 
-    const placeDetails = data.result as GooglePlaceDetails;
-
-    // Normalize and sanitize response (don't expose API key in photo URLs)
     const normalized: NormalizedStoreDetails = {
-      name: placeDetails.name,
-      address: placeDetails.formatted_address,
-      phone: placeDetails.formatted_phone_number,
-      website: placeDetails.website,
+      name: placeDetails.displayName?.text || listing.name,
+      address: placeDetails.formattedAddress,
+      phone: placeDetails.nationalPhoneNumber || placeDetails.internationalPhoneNumber,
+      website: placeDetails.websiteUri,
       rating: placeDetails.rating,
-      reviewCount: placeDetails.user_ratings_total,
-      priceLevel: placeDetails.price_level,
-      openNow: placeDetails.opening_hours?.open_now,
-      hours: placeDetails.opening_hours?.weekday_text,
+      reviewCount: placeDetails.userRatingCount,
+      priceLevel: placeDetails.priceLevel,
+      openNow: placeDetails.currentOpeningHours?.openNow,
+      hours: placeDetails.currentOpeningHours?.weekdayDescriptions,
       photos: (placeDetails.photos?.slice(0, 10) || []).map((photo) => ({
-        url: `https://maps.googleapis.com/maps/api/place/photo?maxwidth=800&photo_reference=${photo.photo_reference}&key=${GOOGLE_PLACES_API_KEY}`,
-        width: photo.width,
-        height: photo.height,
+        photoName: photo.name,
+        width: photo.widthPx,
+        height: photo.heightPx,
       })),
       reviews: (placeDetails.reviews?.slice(0, 5) || []).map((review) => ({
-        author: review.author_name,
-        rating: review.rating,
-        text: review.text,
-        time: review.time,
-        relativeTime: review.relative_time_description,
+        author: review.authorAttribution?.displayName || "Anonymous",
+        authorUri: review.authorAttribution?.uri,
+        rating: review.rating || 0,
+        text: review.text?.text || "",
+        publishTime: review.publishTime,
+        relativeTime: review.relativePublishTimeDescription,
       })),
+      attribution: "Powered by Google",
     };
 
-    // Cache the result
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000); // 24 hours
-
-    await supabase.from("thrift_store_details_cache").upsert(
-      {
-        thrift_listing_id: listingId,
-        place_id: listing.place_id,
-        provider: "google_places",
-        details_json: normalized,
-        fetched_at: now.toISOString(),
-        expires_at: expiresAt.toISOString(),
-      },
-      { onConflict: "thrift_listing_id" }
-    );
-
-    console.log(`Successfully fetched and cached details for: ${placeDetails.name}`);
+    console.log(`Successfully fetched details for: ${placeDetails.displayName?.text}`);
 
     return new Response(JSON.stringify(normalized), {
-      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "public, max-age=3600",
+      },
     });
   } catch (err) {
     console.error("Error fetching store details:", err);

@@ -1,41 +1,28 @@
--- Add place_id to thrift_listings for linking to Google Places API
+-- Add place_id to thrift_listings for linking to Google Places API (New)
+-- Per Google Maps Platform Terms, place IDs may be stored; other Places content should not be persistently cached.
 ALTER TABLE public.thrift_listings
-ADD COLUMN place_id TEXT;
+ADD COLUMN IF NOT EXISTS place_id TEXT;
 
-CREATE INDEX idx_thrift_listings_place_id ON public.thrift_listings (place_id) WHERE place_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_thrift_listings_place_id ON public.thrift_listings (place_id) WHERE place_id IS NOT NULL;
 
--- Cache table for store details from external provider
-CREATE TABLE public.thrift_store_details_cache (
+-- Rate limit table for anonymous edge function calls (abuse protection)
+CREATE TABLE IF NOT EXISTS public.edge_function_rate_limits (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  thrift_listing_id UUID NOT NULL REFERENCES public.thrift_listings(id) ON DELETE CASCADE,
-  place_id TEXT NOT NULL,
-  provider TEXT NOT NULL DEFAULT 'google_places',
-  details_json JSONB NOT NULL,
-  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at TIMESTAMPTZ NOT NULL DEFAULT now() + INTERVAL '24 hours',
+  endpoint TEXT NOT NULL,
+  client_key TEXT NOT NULL,
+  request_count INT NOT NULL DEFAULT 1,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE (thrift_listing_id)
+  UNIQUE (endpoint, client_key, window_start)
 );
 
-CREATE INDEX idx_thrift_store_details_cache_expires ON public.thrift_store_details_cache (expires_at);
-CREATE INDEX idx_thrift_store_details_cache_place_id ON public.thrift_store_details_cache (place_id);
+CREATE INDEX IF NOT EXISTS idx_edge_function_rate_limits_window ON public.edge_function_rate_limits (endpoint, client_key, window_start);
 
 -- RLS
-ALTER TABLE public.thrift_store_details_cache ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.edge_function_rate_limits ENABLE ROW LEVEL SECURITY;
 
--- Public read for active thrift listing details
-CREATE POLICY "Cache is readable for active listings"
-  ON public.thrift_store_details_cache FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.thrift_listings
-      WHERE id = thrift_store_details_cache.thrift_listing_id
-        AND (status = 'active' OR owner_id = auth.uid())
-    )
-  );
+-- Only service_role can write rate limits
+-- No policies for authenticated/anon (no public access)
 
--- Only service_role can write (edge function uses service_role)
--- No INSERT/UPDATE/DELETE policies for authenticated/anon
-
-COMMENT ON TABLE public.thrift_store_details_cache IS 'Cached external provider data for thrift store details (hours, photos, reviews). 24h TTL. Writable only by service role.';
-COMMENT ON COLUMN public.thrift_listings.place_id IS 'External provider place identifier (e.g. Google Places place_id) for fetching store details.';
+COMMENT ON TABLE public.edge_function_rate_limits IS 'Rate limiting for edge functions. Service role only. Each row tracks requests per endpoint+client per minute window.';
+COMMENT ON COLUMN public.thrift_listings.place_id IS 'Google Places API (New) place identifier for fetching store details. Stored per Google Maps Platform Terms.';

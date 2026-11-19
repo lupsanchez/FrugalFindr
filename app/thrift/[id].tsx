@@ -103,7 +103,9 @@ export default function ThriftDetailScreen() {
           {storeDetails.photos.map((photo, idx) => (
             <Image
               key={idx}
-              source={{ uri: photo.url }}
+              source={{
+                uri: `${supabase.functions.getUrl('store-photo')}?photo=${encodeURIComponent(photo.photoName)}&listingId=${id}&maxWidth=800`,
+              }}
               style={styles.storePhoto}
               contentFit="cover"
             />
@@ -192,7 +194,16 @@ export default function ThriftDetailScreen() {
           {storeDetails.reviews.map((review, idx) => (
             <View key={idx} style={styles.review}>
               <View style={styles.reviewHeader}>
-                <Text style={styles.reviewAuthor}>{review.author}</Text>
+                {review.authorUri ? (
+                  <Text
+                    style={[styles.reviewAuthor, styles.reviewAuthorLink]}
+                    onPress={() => Linking.openURL(review.authorUri!)}
+                  >
+                    {review.author}
+                  </Text>
+                ) : (
+                  <Text style={styles.reviewAuthor}>{review.author}</Text>
+                )}
                 <Text style={styles.reviewRating}>⭐ {review.rating}</Text>
               </View>
               <Text style={styles.reviewText} numberOfLines={3}>{review.text}</Text>
@@ -201,6 +212,9 @@ export default function ThriftDetailScreen() {
               )}
             </View>
           ))}
+          {storeDetails.attribution && (
+            <Text style={styles.attribution}>{storeDetails.attribution}</Text>
+          )}
         </View>
       )}
 
@@ -326,9 +340,16 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   reviewAuthor: { fontWeight: '600', color: COLORS.text },
+  reviewAuthorLink: { color: COLORS.primary, textDecorationLine: 'underline' },
   reviewRating: { color: COLORS.text, fontSize: 14 },
   reviewText: { color: COLORS.text, lineHeight: 20, marginBottom: 4 },
   reviewTime: { color: COLORS.textSecondary, fontSize: 12 },
+  attribution: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    marginTop: 8,
+    fontStyle: 'italic',
+  },
   directions: { marginTop: 8 },
   websiteBtn: { marginTop: 12 },
   editBtn: { marginTop: 12 },
