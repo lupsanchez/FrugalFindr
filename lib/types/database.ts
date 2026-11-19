@@ -75,6 +75,7 @@ export interface ThriftListing {
   phone: string | null;
   image_paths: string[];
   status: ThriftStatus;
+  place_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -131,4 +132,24 @@ export interface MapPin {
   lng: number;
   locationVisible?: boolean;
   listingType?: ThriftListingType;
+}
+
+export interface StoreDetails {
+  name: string;
+  address?: string;
+  phone?: string;
+  website?: string;
+  rating?: number;
+  reviewCount?: number;
+  priceLevel?: number;
+  openNow?: boolean;
+  hours?: string[];
+  photos: Array<{ url: string; width: number; height: number }>;
+  reviews: Array<{
+    author: string;
+    rating: number;
+    text: string;
+    time: number;
+    relativeTime?: string;
+  }>;
 }
