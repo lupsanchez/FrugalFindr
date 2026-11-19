@@ -15,6 +15,12 @@ import { useAuth } from '@/lib/auth-context';
 import { useLocation } from '@/lib/hooks/useLocation';
 import { supabase, getStoragePublicUrl } from '@/lib/supabase';
 import type { StoreDetails, ThriftListingPublic } from '@/lib/types/database';
+import Constants from 'expo-constants';
+
+const supabaseUrl =
+  Constants.expoConfig?.extra?.supabaseUrl ??
+  process.env.EXPO_PUBLIC_SUPABASE_URL ??
+  '';
 
 export default function ThriftDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -104,7 +110,7 @@ export default function ThriftDetailScreen() {
             <Image
               key={idx}
               source={{
-                uri: `${supabase.functions.getUrl('store-photo')}?photo=${encodeURIComponent(photo.photoName)}&listingId=${id}&maxWidth=800`,
+                uri: `${supabaseUrl}/functions/v1/store-photo?photo=${encodeURIComponent(photo.photoName)}&listingId=${id}&maxWidth=800`,
               }}
               style={styles.storePhoto}
               contentFit="cover"
