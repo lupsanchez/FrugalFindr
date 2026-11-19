@@ -1,0 +1,219 @@
+-- Add richer location fields to yard_sales table
+-- These fields support time-gated privacy: hints visible before sale opens, full address after
+
+ALTER TABLE public.yard_sales
+  ADD COLUMN neighborhood TEXT,
+  ADD COLUMN intersection TEXT,
+  ADD COLUMN landmark TEXT,
+  ADD COLUMN location_hint TEXT,
+  ADD COLUMN share_full_address BOOLEAN NOT NULL DEFAULT true;
+
+-- Update the public view to respect privacy for new fields
+DROP VIEW IF EXISTS public.yard_sales_public;
+
+CREATE OR REPLACE VIEW public.yard_sales_public
+WITH (security_invoker = true) AS
+SELECT
+  ys.id,
+  ys.host_id,
+  ys.title,
+  ys.description,
+  ys.start_at,
+  ys.end_at,
+  ys.city,
+  ys.state,
+  ys.postal_code,
+  ys.tags,
+  ys.image_paths,
+  ys.status,
+  ys.created_at,
+  (now() >= ys.start_at AND now() <= ys.end_at) AS location_visible,
+  -- Location hints are always visible (privacy friendly)
+  ys.neighborhood,
+  ys.intersection,
+  ys.landmark,
+  ys.location_hint,
+  -- Exact location only when sale is open AND host allows full address sharing
+  CASE
+    WHEN now() >= ys.start_at AND now() <= ys.end_at AND ys.share_full_address THEN ys.location
+    ELSE NULL
+  END AS display_location,
+  CASE
+    WHEN now() >= ys.start_at AND now() <= ys.end_at AND ys.share_full_address THEN ys.address_line
+    ELSE NULL
+  END AS address_line,
+  ys.share_full_address
+FROM public.yard_sales ys
+WHERE ys.status = 'published'
+  AND ys.end_at >= now();
+
+-- Update nearby_yard_sales RPC to return new fields
+CREATE OR REPLACE FUNCTION public.nearby_yard_sales(
+  user_lat DOUBLE PRECISION,
+  user_lng DOUBLE PRECISION,
+  radius_m DOUBLE PRECISION DEFAULT 50000,
+  filter_date DATE DEFAULT CURRENT_DATE
+)
+RETURNS TABLE (
+  id UUID,
+  host_id UUID,
+  title TEXT,
+  description TEXT,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  city TEXT,
+  state TEXT,
+  postal_code TEXT,
+  tags TEXT[],
+  image_paths TEXT[],
+  location_visible BOOLEAN,
+  neighborhood TEXT,
+  intersection TEXT,
+  landmark TEXT,
+  location_hint TEXT,
+  share_full_address BOOLEAN,
+  display_lat DOUBLE PRECISION,
+  display_lng DOUBLE PRECISION,
+  address_line TEXT,
+  distance_m DOUBLE PRECISION
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  advance_days INT := 0;
+  user_point GEOGRAPHY;
+BEGIN
+  user_point := ST_SetSRID(ST_MakePoint(user_lng, user_lat), 4326)::geography;
+
+  IF auth.uid() IS NOT NULL THEN
+    advance_days := COALESCE(public.get_advance_view_days(auth.uid()), 0);
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    ysp.id,
+    ysp.host_id,
+    ysp.title,
+    ysp.description,
+    ysp.start_at,
+    ysp.end_at,
+    ysp.city,
+    ysp.state,
+    ysp.postal_code,
+    ysp.tags,
+    ysp.image_paths,
+    ysp.location_visible,
+    ysp.neighborhood,
+    ysp.intersection,
+    ysp.landmark,
+    ysp.location_hint,
+    ysp.share_full_address,
+    CASE WHEN ysp.display_location IS NOT NULL
+      THEN ST_Y(ysp.display_location::geometry) ELSE NULL END,
+    CASE WHEN ysp.display_location IS NOT NULL
+      THEN ST_X(ysp.display_location::geometry) ELSE NULL END,
+    ysp.address_line,
+    ST_Distance(ys.location, user_point) AS distance_m
+  FROM public.yard_sales_public ysp
+  JOIN public.yard_sales ys ON ys.id = ysp.id
+  WHERE ysp.start_at::date <= filter_date + advance_days
+    AND ysp.end_at::date >= filter_date
+    AND ST_DWithin(ys.location, user_point, radius_m)
+  ORDER BY distance_m;
+END;
+$$;
+
+-- Update create_yard_sale to accept new fields
+CREATE OR REPLACE FUNCTION public.create_yard_sale(
+  p_title TEXT,
+  p_description TEXT,
+  p_start_at TIMESTAMPTZ,
+  p_end_at TIMESTAMPTZ,
+  p_lat DOUBLE PRECISION,
+  p_lng DOUBLE PRECISION,
+  p_address_line TEXT,
+  p_city TEXT,
+  p_state TEXT,
+  p_postal_code TEXT,
+  p_tags TEXT[],
+  p_image_paths TEXT[],
+  p_status TEXT DEFAULT 'published',
+  p_neighborhood TEXT DEFAULT NULL,
+  p_intersection TEXT DEFAULT NULL,
+  p_landmark TEXT DEFAULT NULL,
+  p_location_hint TEXT DEFAULT NULL,
+  p_share_full_address BOOLEAN DEFAULT true
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  new_id UUID;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Not authenticated';
+  END IF;
+
+  IF NOT public.check_yard_sale_monthly_limit() THEN
+    RAISE EXCEPTION 'Monthly yard sale limit reached for your plan';
+  END IF;
+
+  INSERT INTO public.yard_sales (
+    host_id, title, description, start_at, end_at, location,
+    address_line, city, state, postal_code, tags, image_paths, status,
+    neighborhood, intersection, landmark, location_hint, share_full_address
+  ) VALUES (
+    auth.uid(), p_title, p_description, p_start_at, p_end_at,
+    ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography,
+    p_address_line, p_city, p_state, p_postal_code, p_tags, p_image_paths, p_status,
+    p_neighborhood, p_intersection, p_landmark, p_location_hint, p_share_full_address
+  )
+  RETURNING id INTO new_id;
+
+  RETURN new_id;
+END;
+$$;
+
+-- Update update_yard_sale_location to accept new fields
+CREATE OR REPLACE FUNCTION public.update_yard_sale_location(
+  p_id UUID,
+  p_lat DOUBLE PRECISION,
+  p_lng DOUBLE PRECISION,
+  p_address_line TEXT,
+  p_city TEXT,
+  p_state TEXT,
+  p_postal_code TEXT,
+  p_neighborhood TEXT DEFAULT NULL,
+  p_intersection TEXT DEFAULT NULL,
+  p_landmark TEXT DEFAULT NULL,
+  p_location_hint TEXT DEFAULT NULL,
+  p_share_full_address BOOLEAN DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.yard_sales SET
+    location = ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography,
+    address_line = p_address_line,
+    city = p_city,
+    state = p_state,
+    postal_code = p_postal_code,
+    neighborhood = COALESCE(p_neighborhood, neighborhood),
+    intersection = COALESCE(p_intersection, intersection),
+    landmark = COALESCE(p_landmark, landmark),
+    location_hint = COALESCE(p_location_hint, location_hint),
+    share_full_address = COALESCE(p_share_full_address, share_full_address)
+  WHERE id = p_id AND host_id = auth.uid();
+END;
+$$;
+
+-- Grants remain the same; no new public functions to grant
+-- The view and RPC grants are already in place from initial schema

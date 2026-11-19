@@ -12,6 +12,18 @@ interface YardSaleCardProps {
   sale: YardSalePublic;
 }
 
+function getLocationHint(sale: YardSalePublic): string {
+  const hints: string[] = [];
+  
+  if (sale.neighborhood) hints.push(sale.neighborhood);
+  if (sale.intersection) hints.push(sale.intersection);
+  if (sale.landmark) hints.push(sale.landmark);
+  if (sale.location_hint) hints.push(sale.location_hint);
+  
+  const hintText = hints.length > 0 ? hints[0] : 'Location hidden until sale starts';
+  return `${sale.city}, ${sale.state} · ${hintText}`;
+}
+
 export function YardSaleCard({ sale }: YardSaleCardProps) {
   const imageUrl = sale.image_paths[0]
     ? getStoragePublicUrl('yard-sale-images', sale.image_paths[0])
@@ -33,9 +45,13 @@ export function YardSaleCard({ sale }: YardSaleCardProps) {
             {format(new Date(sale.start_at), 'h:mm a')} – {format(new Date(sale.end_at), 'h:mm a')}
           </Text>
           <Text style={styles.location}>
-            {sale.location_visible
-              ? `${sale.city}, ${sale.state}`
-              : `${sale.city}, ${sale.state} · Location hidden until sale starts`}
+            {sale.location_visible ? (
+              sale.share_full_address && sale.address_line
+                ? `${sale.city}, ${sale.state}`
+                : `${sale.city}, ${sale.state} (city only)`
+            ) : (
+              getLocationHint(sale)
+            )}
           </Text>
           <View style={styles.footer}>
             <Text style={styles.distance}>{formatDistance(sale.distance_m)}</Text>

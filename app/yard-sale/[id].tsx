@@ -88,18 +88,48 @@ export default function YardSaleDetailScreen() {
       {sale.location_visible ? (
         <View style={styles.locationBox}>
           <Text style={styles.locationLabel}>Location (live now)</Text>
-          <Text style={styles.address}>{sale.address_line}</Text>
-          <Text style={styles.city}>{sale.city}, {sale.state}</Text>
-          <Button title="Get Directions" onPress={openDirections} style={styles.directions} />
+          {sale.share_full_address && sale.address_line ? (
+            <>
+              <Text style={styles.address}>{sale.address_line}</Text>
+              <Text style={styles.city}>{sale.city}, {sale.state}</Text>
+              <Button title="Get Directions" onPress={openDirections} style={styles.directions} />
+            </>
+          ) : (
+            <>
+              <Text style={styles.city}>{sale.city}, {sale.state}</Text>
+              <Text style={styles.privacyNote}>
+                Host chose to share city only (no street address)
+              </Text>
+            </>
+          )}
         </View>
       ) : (
         <View style={styles.hiddenBox}>
           <Text style={styles.hiddenTitle}>Location hidden until sale starts</Text>
           <Text style={styles.hiddenText}>
-            Showing general area: {sale.city}, {sale.state}
+            General area: {sale.city}, {sale.state}
           </Text>
+          {(sale.neighborhood || sale.intersection || sale.landmark || sale.location_hint) && (
+            <View style={styles.hintsBox}>
+              <Text style={styles.hintsTitle}>Location hints:</Text>
+              {sale.neighborhood && (
+                <Text style={styles.hintItem}>📍 {sale.neighborhood}</Text>
+              )}
+              {sale.intersection && (
+                <Text style={styles.hintItem}>🛣️ {sale.intersection}</Text>
+              )}
+              {sale.landmark && (
+                <Text style={styles.hintItem}>🏛️ {sale.landmark}</Text>
+              )}
+              {sale.location_hint && (
+                <Text style={styles.hintItem}>💡 {sale.location_hint}</Text>
+              )}
+            </View>
+          )}
           <Text style={styles.hiddenText}>
-            Exact address and pin appear at {format(new Date(sale.start_at), 'h:mm a')} on sale day.
+            {sale.share_full_address
+              ? `Full address appears at ${format(new Date(sale.start_at), 'h:mm a')} on sale day.`
+              : 'Host will share city only when sale starts (no street address).'}
           </Text>
         </View>
       )}
@@ -155,6 +185,7 @@ const styles = StyleSheet.create({
   locationLabel: { fontWeight: '700', color: COLORS.primary, marginBottom: 4 },
   address: { fontSize: 16, fontWeight: '600', color: COLORS.text },
   city: { color: COLORS.textSecondary, marginTop: 2 },
+  privacyNote: { color: COLORS.textSecondary, marginTop: 8, fontSize: 13, fontStyle: 'italic' },
   directions: { marginTop: 12 },
   hiddenBox: {
     backgroundColor: COLORS.warning + '22',
@@ -164,6 +195,25 @@ const styles = StyleSheet.create({
   },
   hiddenTitle: { fontWeight: '700', color: COLORS.warning },
   hiddenText: { color: COLORS.textSecondary, marginTop: 4, fontSize: 13 },
+  hintsBox: {
+    backgroundColor: COLORS.surface,
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  hintsTitle: {
+    fontWeight: '600',
+    color: COLORS.text,
+    marginBottom: 6,
+    fontSize: 13,
+  },
+  hintItem: {
+    color: COLORS.text,
+    fontSize: 13,
+    marginTop: 4,
+    lineHeight: 18,
+  },
   description: { color: COLORS.text, lineHeight: 22, marginBottom: 16 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   tag: {

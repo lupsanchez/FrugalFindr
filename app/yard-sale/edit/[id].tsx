@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AddressInput } from '@/components/AddressInput';
 import { ImagePickerGrid } from '@/components/ImagePickerGrid';
@@ -25,6 +25,11 @@ export default function EditYardSaleScreen() {
   const [tags, setTags] = useState<string[]>([]);
   const [images, setImages] = useState<string[]>([]);
   const [geocoded, setGeocoded] = useState<GeocodeResult | null>(null);
+  const [neighborhood, setNeighborhood] = useState('');
+  const [intersection, setIntersection] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [locationHint, setLocationHint] = useState('');
+  const [shareFullAddress, setShareFullAddress] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -40,6 +45,11 @@ export default function EditYardSaleScreen() {
         setImages(
           s.image_paths.map((p) => getStoragePublicUrl('yard-sale-images', p))
         );
+        setNeighborhood(s.neighborhood ?? '');
+        setIntersection(s.intersection ?? '');
+        setLandmark(s.landmark ?? '');
+        setLocationHint(s.location_hint ?? '');
+        setShareFullAddress(s.share_full_address);
       }
       setLoading(false);
     }
@@ -72,7 +82,19 @@ export default function EditYardSaleScreen() {
         p_city: geocoded.city,
         p_state: geocoded.state,
         p_postal_code: geocoded.postal_code,
+        p_neighborhood: neighborhood.trim() || null,
+        p_intersection: intersection.trim() || null,
+        p_landmark: landmark.trim() || null,
+        p_location_hint: locationHint.trim() || null,
+        p_share_full_address: shareFullAddress,
       });
+    } else {
+      // Update location hints without changing geocoded address
+      update.neighborhood = neighborhood.trim() || null;
+      update.intersection = intersection.trim() || null;
+      update.landmark = landmark.trim() || null;
+      update.location_hint = locationHint.trim() || null;
+      update.share_full_address = shareFullAddress;
     }
 
     const { error } = await supabase.from('yard_sales').update(update).eq('id', id);
@@ -100,6 +122,42 @@ export default function EditYardSaleScreen() {
         initialQuery={`${sale.address_line}, ${sale.city}, ${sale.state}`}
         onGeocoded={setGeocoded}
       />
+      
+      <Text style={styles.sectionTitle}>Location Hints (Optional)</Text>
+      <Input
+        value={neighborhood}
+        onChangeText={setNeighborhood}
+        placeholder="Neighborhood (e.g., Downtown, Oak Park)"
+      />
+      <Input
+        value={intersection}
+        onChangeText={setIntersection}
+        placeholder="Cross street (e.g., near Main & Oak)"
+      />
+      <Input
+        value={landmark}
+        onChangeText={setLandmark}
+        placeholder="Nearby landmark (e.g., across from City Hall)"
+      />
+      <Input
+        value={locationHint}
+        onChangeText={setLocationHint}
+        placeholder="Other location hint"
+        multiline
+      />
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchLabel}>
+          <Text style={styles.switchText}>Share full address when sale starts</Text>
+        </View>
+        <Switch
+          value={shareFullAddress}
+          onValueChange={setShareFullAddress}
+          trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
+          thumbColor={shareFullAddress ? COLORS.primary : COLORS.textSecondary}
+        />
+      </View>
+
       <Text style={styles.meta}>
         Scheduled: {format(new Date(sale.start_at), 'MMM d, h:mm a')} –{' '}
         {format(new Date(sale.end_at), 'h:mm a')}
@@ -116,4 +174,29 @@ const styles = StyleSheet.create({
   notFound: { padding: 24, textAlign: 'center' },
   meta: { color: COLORS.textSecondary, marginBottom: 16, fontSize: 13 },
   cancelBtn: { marginTop: 12 },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginTop: 8,
+    marginBottom: 8,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  switchLabel: {
+    flex: 1,
+    marginRight: 12,
+  },
+  switchText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
 });

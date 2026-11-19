@@ -36,6 +36,11 @@ export interface YardSale {
   status: YardSaleStatus;
   tags: string[];
   image_paths: string[];
+  neighborhood: string | null;
+  intersection: string | null;
+  landmark: string | null;
+  location_hint: string | null;
+  share_full_address: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -53,6 +58,11 @@ export interface YardSalePublic {
   tags: string[];
   image_paths: string[];
   location_visible: boolean;
+  neighborhood: string | null;
+  intersection: string | null;
+  landmark: string | null;
+  location_hint: string | null;
+  share_full_address: boolean;
   display_lat: number | null;
   display_lng: number | null;
   address_line: string | null;
