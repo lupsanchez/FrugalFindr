@@ -33,25 +33,30 @@ CREATE POLICY "Users can insert own agreements"
 
 -- No UPDATE or DELETE policies - agreements are append-only audit records
 
--- Helper function to check if user has accepted current terms
+-- Helper function to check if current user has accepted current terms
+-- Uses auth.uid() to only check the authenticated caller's status
 CREATE OR REPLACE FUNCTION public.has_accepted_terms(
-  p_user_id UUID,
   p_terms_version TEXT DEFAULT '2026-07-29'
 )
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = public
 AS $$
 DECLARE
   has_accepted BOOLEAN;
 BEGIN
-  -- Check if user has an accepted agreement for this version
+  -- Must be authenticated
+  IF auth.uid() IS NULL THEN
+    RETURN false;
+  END IF;
+
+  -- Check if current user has an accepted agreement for this version
   SELECT EXISTS (
     SELECT 1 
     FROM public.user_agreements
-    WHERE user_id = p_user_id
+    WHERE user_id = auth.uid()
       AND terms_version = p_terms_version
       AND accepted = true
   ) INTO has_accepted;
@@ -61,6 +66,7 @@ END;
 $$;
 
 -- Function for users to record their agreement acceptance
+-- Only allows recording for the authenticated caller
 CREATE OR REPLACE FUNCTION public.record_user_agreement(
   p_terms_version TEXT,
   p_accepted BOOLEAN
@@ -77,7 +83,7 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  -- Insert the agreement record
+  -- Insert the agreement record for current user only
   INSERT INTO public.user_agreements (
     user_id,
     terms_version,
@@ -97,8 +103,11 @@ BEGIN
 END;
 $$;
 
--- Grant execute permissions
-GRANT EXECUTE ON FUNCTION public.has_accepted_terms TO authenticated, anon;
+-- Secure function permissions: revoke from PUBLIC and anon, grant only to authenticated
+REVOKE ALL ON FUNCTION public.has_accepted_terms FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.has_accepted_terms TO authenticated;
+
+REVOKE ALL ON FUNCTION public.record_user_agreement FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.record_user_agreement TO authenticated;
 
 -- Add helper view for user's current terms status

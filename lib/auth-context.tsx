@@ -51,7 +51,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const { data, error } = await supabase.rpc('has_accepted_terms', {
-      p_user_id: userId,
       p_terms_version: TERMS_VERSION,
     });
 

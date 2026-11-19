@@ -50,21 +50,22 @@ supabase migration up
 
 ## Functions
 
-### `has_accepted_terms(user_id, terms_version)`
+### `has_accepted_terms(terms_version)`
 
-Checks if a user has accepted a specific terms version.
+Checks if the **authenticated caller** has accepted a specific terms version. Uses `auth.uid()` internally for security - users can only check their own status.
 
 ```typescript
 const { data } = await supabase.rpc('has_accepted_terms', {
-  p_user_id: user.id,
   p_terms_version: '2026-07-29'
 });
-// Returns boolean
+// Returns boolean (false if not authenticated)
 ```
+
+**Security:** `SECURITY INVOKER` with RLS enforced. Only authenticated users can call this function.
 
 ### `record_user_agreement(terms_version, accepted)`
 
-Records a user's acceptance or decline of terms.
+Records the **authenticated caller's** acceptance or decline of terms. Users can only record their own agreements.
 
 ```typescript
 await supabase.rpc('record_user_agreement', {
@@ -72,6 +73,8 @@ await supabase.rpc('record_user_agreement', {
   p_accepted: true
 });
 ```
+
+**Security:** `SECURITY DEFINER` but validates `auth.uid()` and only inserts for the caller. Only authenticated users can execute this function.
 
 ## App Integration
 
