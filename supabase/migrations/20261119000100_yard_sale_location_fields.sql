@@ -10,6 +10,7 @@ ALTER TABLE public.yard_sales
   ADD COLUMN IF NOT EXISTS share_full_address BOOLEAN NOT NULL DEFAULT true;
 
 -- Update the public view to respect privacy for new fields
+-- Must drop and recreate to add columns
 DROP VIEW IF EXISTS public.yard_sales_public;
 
 CREATE OR REPLACE VIEW public.yard_sales_public
@@ -48,7 +49,15 @@ FROM public.yard_sales ys
 WHERE ys.status = 'published'
   AND ys.end_at >= now();
 
+-- Re-grant SELECT on view (lost by DROP VIEW)
+GRANT SELECT ON public.yard_sales_public TO authenticated, anon;
+
 -- Update nearby_yard_sales RPC to return new fields
+-- Must drop first because return type changed (cannot CREATE OR REPLACE with different RETURNS TABLE)
+DROP FUNCTION IF EXISTS public.nearby_yard_sales(
+  DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, DATE
+);
+
 CREATE OR REPLACE FUNCTION public.nearby_yard_sales(
   user_lat DOUBLE PRECISION,
   user_lng DOUBLE PRECISION,
@@ -127,6 +136,10 @@ BEGIN
 END;
 $$;
 
+-- Re-grant execute on nearby_yard_sales (lost by DROP FUNCTION)
+REVOKE ALL ON FUNCTION public.nearby_yard_sales(DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, DATE) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.nearby_yard_sales(DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, DATE) TO authenticated, anon;
+
 -- Drop old create_yard_sale signature (added optional params creates a new overload)
 DROP FUNCTION IF EXISTS public.create_yard_sale(
   TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, DOUBLE PRECISION, DOUBLE PRECISION,
@@ -192,6 +205,7 @@ DROP FUNCTION IF EXISTS public.update_yard_sale_location(
 );
 
 -- Update update_yard_sale_location to accept new fields
+-- Uses NULL to mean "leave unchanged" and empty string to mean "clear"
 CREATE OR REPLACE FUNCTION public.update_yard_sale_location(
   p_id UUID,
   p_lat DOUBLE PRECISION,
@@ -218,20 +232,34 @@ BEGIN
     city = p_city,
     state = p_state,
     postal_code = p_postal_code,
-    neighborhood = COALESCE(p_neighborhood, neighborhood),
-    intersection = COALESCE(p_intersection, intersection),
-    landmark = COALESCE(p_landmark, landmark),
-    location_hint = COALESCE(p_location_hint, location_hint),
+    -- For hint fields: NULL param means "leave unchanged", empty string means "clear"
+    neighborhood = CASE WHEN p_neighborhood IS NOT NULL THEN NULLIF(trim(p_neighborhood), '') ELSE neighborhood END,
+    intersection = CASE WHEN p_intersection IS NOT NULL THEN NULLIF(trim(p_intersection), '') ELSE intersection END,
+    landmark = CASE WHEN p_landmark IS NOT NULL THEN NULLIF(trim(p_landmark), '') ELSE landmark END,
+    location_hint = CASE WHEN p_location_hint IS NOT NULL THEN NULLIF(trim(p_location_hint), '') ELSE location_hint END,
     share_full_address = COALESCE(p_share_full_address, share_full_address)
   WHERE id = p_id AND host_id = auth.uid();
 END;
 $$;
 
 -- Re-apply grants after dropping and recreating functions
--- Revoke from PUBLIC/anon first to ensure least privilege
-REVOKE ALL ON FUNCTION public.create_yard_sale FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.update_yard_sale_location FROM PUBLIC, anon;
+-- Revoke from PUBLIC/anon first to ensure least privilege, then grant only to authenticated
+REVOKE ALL ON FUNCTION public.create_yard_sale(
+  TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, DOUBLE PRECISION, DOUBLE PRECISION,
+  TEXT, TEXT, TEXT, TEXT, TEXT[], TEXT[], TEXT,
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_yard_sale(
+  TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, DOUBLE PRECISION, DOUBLE PRECISION,
+  TEXT, TEXT, TEXT, TEXT, TEXT[], TEXT[], TEXT,
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) TO authenticated;
 
--- Grant only to authenticated users
-GRANT EXECUTE ON FUNCTION public.create_yard_sale TO authenticated;
-GRANT EXECUTE ON FUNCTION public.update_yard_sale_location TO authenticated;
+REVOKE ALL ON FUNCTION public.update_yard_sale_location(
+  UUID, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT, TEXT, TEXT,
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.update_yard_sale_location(
+  UUID, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT, TEXT, TEXT,
+  TEXT, TEXT, TEXT, TEXT, BOOLEAN
+) TO authenticated;

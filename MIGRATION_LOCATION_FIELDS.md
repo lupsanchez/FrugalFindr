@@ -127,11 +127,30 @@ This migration is timestamped `20261119000100` to run after:
 
 The migration uses `IF NOT EXISTS` for column additions to support reruns.
 
+## Technical Details
+
+### Function Signature Changes
+The migration properly handles function signature changes to avoid conflicts:
+- **nearby_yard_sales**: Return type changed (added columns), requires `DROP FUNCTION` before recreate
+- **create_yard_sale**: Added optional parameters, drops old signature to avoid overload
+- **update_yard_sale_location**: Added optional parameters, drops old signature to avoid overload
+
+### Clearing Hint Values
+The `update_yard_sale_location` function uses a clear semantic:
+- Pass **empty string** to clear/blank a hint field
+- Pass **NULL** (omit the parameter) to leave the field unchanged
+- The function stores `NULLIF(trim(value), '')` so empty strings become NULL in the database
+
+### View and Grant Management
+- **yard_sales_public view**: `DROP VIEW` loses grants, so `GRANT SELECT` is re-applied
+- **nearby_yard_sales RPC**: `DROP FUNCTION` loses grants, so `GRANT EXECUTE` is re-applied to `authenticated, anon`
+
 ## Security Notes
 
 - The migration maintains all existing RLS policies
 - Location hints are intentionally public (privacy-friendly, no exact coordinates)
 - Exact address/coordinates remain protected until sale opens
 - The `share_full_address` flag provides additional privacy control
-- Function signature changes: The migration drops old function overloads and re-applies explicit grants
-- Explicit `REVOKE` from `PUBLIC` and `anon` ensures only authenticated users can call create/update functions
+- Anonymous browsing still works: `nearby_yard_sales` and `yard_sales_public` remain accessible to `anon`
+- Create/update functions restricted to `authenticated` only with explicit `REVOKE` from `PUBLIC` and `anon`
+- All grants use full function signatures to avoid ambiguity

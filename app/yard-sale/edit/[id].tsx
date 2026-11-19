@@ -82,18 +82,18 @@ export default function EditYardSaleScreen() {
         p_city: geocoded.city,
         p_state: geocoded.state,
         p_postal_code: geocoded.postal_code,
-        p_neighborhood: neighborhood.trim() || null,
-        p_intersection: intersection.trim() || null,
-        p_landmark: landmark.trim() || null,
-        p_location_hint: locationHint.trim() || null,
+        p_neighborhood: neighborhood,
+        p_intersection: intersection,
+        p_landmark: landmark,
+        p_location_hint: locationHint,
         p_share_full_address: shareFullAddress,
       });
     } else {
       // Update location hints without changing geocoded address
-      update.neighborhood = neighborhood.trim() || null;
-      update.intersection = intersection.trim() || null;
-      update.landmark = landmark.trim() || null;
-      update.location_hint = locationHint.trim() || null;
+      update.neighborhood = neighborhood || null;
+      update.intersection = intersection || null;
+      update.landmark = landmark || null;
+      update.location_hint = locationHint || null;
       update.share_full_address = shareFullAddress;
     }
 
