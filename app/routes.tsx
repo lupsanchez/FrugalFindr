@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import MapboxGL from '@rnmapbox/maps';
 import * as Location from 'expo-location';
 import { Link, Stack, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -26,6 +26,9 @@ if (MAPBOX_ACCESS_TOKEN) {
   MapboxGL.setAccessToken(MAPBOX_ACCESS_TOKEN);
 }
 
+const MAX_STOPS = 24;
+const GOOGLE_MAPS_WAYPOINT_LIMIT = 9;
+
 interface RouteStop {
   id: string;
   type: 'yard_sale' | 'thrift';
@@ -46,6 +49,7 @@ interface RouteData {
   totalDuration: number;
   segments: RouteSegment[];
   geometry: GeoJSON.LineString;
+  isFallback?: boolean;
 }
 
 export default function RoutesScreen() {
@@ -56,6 +60,7 @@ export default function RoutesScreen() {
   const [routeData, setRouteData] = useState<RouteData | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [showAddPanel, setShowAddPanel] = useState(false);
+  const requestCounterRef = useRef(0);
 
   const lat = userLocation?.lat ?? null;
   const lng = userLocation?.lng ?? null;
@@ -119,7 +124,7 @@ export default function RoutesScreen() {
   }, [sales, listings, selectedStops]);
 
   const fetchMapboxRoute = useCallback(
-    async (stops: RouteStop[]) => {
+    async (stops: RouteStop[], requestId: number) => {
       if (!userLocation) return null;
       if (stops.length === 0) return null;
 
@@ -136,6 +141,16 @@ export default function RoutesScreen() {
       try {
         const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${coordinatesStr}?geometries=geojson&overview=full&steps=false&access_token=${MAPBOX_ACCESS_TOKEN}`;
         const response = await fetch(url);
+
+        if (!response.ok) {
+          console.warn('Mapbox Directions API failed with status:', response.status);
+          return null;
+        }
+
+        if (requestCounterRef.current !== requestId) {
+          return null;
+        }
+
         const data = await response.json();
 
         if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
@@ -154,6 +169,7 @@ export default function RoutesScreen() {
             totalDuration: route.duration,
             segments,
             geometry: route.geometry,
+            isFallback: false,
           };
         }
       } catch (error) {
@@ -180,7 +196,7 @@ export default function RoutesScreen() {
 
       for (const stop of validStops) {
         const dist = haversineDistanceM(currentLat, currentLng, stop.lat!, stop.lng!);
-        const duration = dist * 0.02;
+        const duration = dist / 11;
         totalDistance += dist;
         totalDuration += duration;
         segments.push({ distance: dist, duration });
@@ -201,6 +217,7 @@ export default function RoutesScreen() {
           type: 'LineString' as const,
           coordinates: lineCoordinates,
         },
+        isFallback: true,
       };
     },
     [userLocation]
@@ -214,8 +231,14 @@ export default function RoutesScreen() {
       }
 
       setRouteLoading(true);
+      const requestId = ++requestCounterRef.current;
 
-      let route = await fetchMapboxRoute(stops);
+      let route = await fetchMapboxRoute(stops, requestId);
+
+      if (requestCounterRef.current !== requestId) {
+        return;
+      }
+
       if (!route) {
         route = calculateFallbackRoute(stops);
       }
@@ -238,6 +261,15 @@ export default function RoutesScreen() {
       );
       return;
     }
+
+    if (selectedStops.length >= MAX_STOPS) {
+      Alert.alert(
+        'Maximum Stops Reached',
+        `You can add up to ${MAX_STOPS} stops. Remove a stop before adding another.`
+      );
+      return;
+    }
+
     setSelectedStops((prev) => [...prev, stop]);
     setShowAddPanel(false);
   };
@@ -270,40 +302,61 @@ export default function RoutesScreen() {
       return;
     }
 
-    const waypoints = validStops.map((s) => `${s.lat},${s.lng}`).join('/');
+    if (validStops.length > GOOGLE_MAPS_WAYPOINT_LIMIT + 1) {
+      Alert.alert(
+        'Too Many Stops',
+        `Google Maps supports up to ${GOOGLE_MAPS_WAYPOINT_LIMIT + 1} stops. Please remove ${validStops.length - GOOGLE_MAPS_WAYPOINT_LIMIT - 1} stop${validStops.length - GOOGLE_MAPS_WAYPOINT_LIMIT - 1 > 1 ? 's' : ''} to navigate the full route.`
+      );
+      return;
+    }
+
     const destination = validStops[validStops.length - 1];
     const destLatLng = `${destination.lat},${destination.lng}`;
-    const destName = encodeURIComponent(destination.title);
+
+    let url: string;
+    if (validStops.length === 1) {
+      url = `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${destLatLng}&travelmode=driving`;
+    } else {
+      const middleStops = validStops.slice(0, -1);
+      const waypointsStr = middleStops.map((s) => `${s.lat},${s.lng}`).join('%7C');
+      url = `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${destLatLng}&waypoints=${waypointsStr}&travelmode=driving`;
+    }
+
+    Linking.openURL(url).catch(() => {
+      Alert.alert('Error', 'Could not open Google Maps.');
+    });
+  };
+
+  const handleNavigateToNextStop = () => {
+    if (!userLocation) {
+      Alert.alert('Error', 'Your location is not available.');
+      return;
+    }
+
+    const validStops = selectedStops.filter(
+      (s) => s.locationVisible && s.lat != null && s.lng != null
+    );
+
+    if (validStops.length === 0) {
+      Alert.alert('No Stops', 'Please add stops with visible locations to navigate.');
+      return;
+    }
+
+    const nextStop = validStops[0];
+    const destLatLng = `${nextStop.lat},${nextStop.lng}`;
 
     let url: string;
     if (Platform.OS === 'ios') {
-      if (validStops.length === 1) {
-        url = `maps:0,0?daddr=${destLatLng}&dirflg=d`;
-      } else {
-        url = `maps:0,0?daddr=${destLatLng}&dirflg=d&saddr=${userLocation.lat},${userLocation.lng}`;
-      }
+      url = `maps:0,0?daddr=${destLatLng}&dirflg=d`;
     } else if (Platform.OS === 'android') {
-      if (validStops.length === 1) {
-        url = `google.navigation:q=${destLatLng}`;
-      } else {
-        url = `google.navigation:q=${destLatLng}&waypoints=${waypoints}`;
-      }
+      url = `google.navigation:q=${destLatLng}`;
     } else {
       url = `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${destLatLng}&travelmode=driving`;
     }
 
-    Linking.canOpenURL(url)
-      .then((supported) => {
-        if (supported) {
-          Linking.openURL(url);
-        } else {
-          const fallbackUrl = `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${destLatLng}&travelmode=driving`;
-          Linking.openURL(fallbackUrl);
-        }
-      })
-      .catch(() => {
-        Alert.alert('Error', 'Could not open navigation app.');
-      });
+    Linking.openURL(url).catch(() => {
+      Alert.alert('Error', 'Could not open navigation app.');
+    });
   };
 
   if (locationLoading) {
@@ -418,15 +471,21 @@ export default function RoutesScreen() {
           <View style={styles.routeInfo}>
             <View style={styles.routeStat}>
               <Text style={styles.routeStatValue}>
+                {routeData.isFallback ? '~' : ''}
                 {formatDistance(routeData.totalDistance)}
               </Text>
-              <Text style={styles.routeStatLabel}>Total Distance</Text>
+              <Text style={styles.routeStatLabel}>
+                {routeData.isFallback ? 'Approx Distance' : 'Total Distance'}
+              </Text>
             </View>
             <View style={styles.routeStat}>
               <Text style={styles.routeStatValue}>
+                {routeData.isFallback ? '~' : ''}
                 {Math.round(routeData.totalDuration / 60)} min
               </Text>
-              <Text style={styles.routeStatLabel}>Estimated Time</Text>
+              <Text style={styles.routeStatLabel}>
+                {routeData.isFallback ? 'Approx Time' : 'Estimated Time'}
+              </Text>
             </View>
             <View style={styles.routeStat}>
               <Text style={styles.routeStatValue}>{validStops.length}</Text>
@@ -487,17 +546,29 @@ export default function RoutesScreen() {
             onPress={() => setShowAddPanel(true)}
           >
             <Ionicons name="add-circle-outline" size={20} color={COLORS.primary} />
-            <Text style={styles.buttonSecondaryText}>Add Stop</Text>
+            <Text style={styles.buttonSecondaryText}>
+              Add Stop {selectedStops.length > 0 && `(${selectedStops.length}/${MAX_STOPS})`}
+            </Text>
           </Pressable>
 
           {validStops.length > 0 && (
-            <Pressable
-              style={[styles.button, styles.buttonPrimary]}
-              onPress={handleStartNavigation}
-            >
-              <Ionicons name="navigate" size={20} color="#fff" />
-              <Text style={styles.buttonPrimaryText}>Start Navigation</Text>
-            </Pressable>
+            <>
+              <Pressable
+                style={[styles.button, styles.buttonPrimary]}
+                onPress={handleStartNavigation}
+              >
+                <Ionicons name="map" size={20} color="#fff" />
+                <Text style={styles.buttonPrimaryText}>Full Route</Text>
+              </Pressable>
+
+              <Pressable
+                style={[styles.button, styles.buttonPrimary]}
+                onPress={handleNavigateToNextStop}
+              >
+                <Ionicons name="navigate" size={20} color="#fff" />
+                <Text style={styles.buttonPrimaryText}>Next Stop</Text>
+              </Pressable>
+            </>
           )}
         </View>
       </View>
