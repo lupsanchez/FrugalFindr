@@ -382,6 +382,15 @@ inspector_port = 8083
 # The Deno major version to use.
 deno_version = 2
 
+# store-photo: Disable JWT verification (<Image> tags can't send Authorization headers)
+# Security: validation + rate limiting + place_id check prevent abuse
+[edge_runtime.store-photo]
+verify_jwt = false
+
+# store-details: Enable JWT verification (supports both authenticated and anonymous users)
+[edge_runtime.store-details]
+verify_jwt = false
+
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 

@@ -1,11 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { checkRateLimit, getUserIdFromRequest } from "../_shared/rate-limit.ts";
 
 const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-
-const REQUESTS_PER_MINUTE = 10;
 
 interface StoreDetailsRequest {
   listingId: string;
@@ -29,6 +28,11 @@ interface PlacesNewDetail {
     name: string;
     widthPx: number;
     heightPx: number;
+    authorAttributions?: Array<{
+      displayName: string;
+      uri?: string;
+      photoUri?: string;
+    }>;
   }>;
   reviews?: Array<{
     name: string;
@@ -58,7 +62,12 @@ interface NormalizedStoreDetails {
   priceLevel?: string;
   openNow?: boolean;
   hours?: string[];
-  photos: Array<{ photoName: string; width: number; height: number }>;
+  photos: Array<{
+    photoName: string;
+    width: number;
+    height: number;
+    authorAttributions?: Array<{ displayName: string; uri?: string }>;
+  }>;
   reviews: Array<{
     author: string;
     authorUri?: string;
@@ -68,56 +77,6 @@ interface NormalizedStoreDetails {
     relativeTime?: string;
   }>;
   attribution: string;
-}
-
-async function checkRateLimit(
-  supabase: ReturnType<typeof createClient>,
-  endpoint: string,
-  clientKey: string
-): Promise<boolean> {
-  const now = new Date();
-  const windowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes());
-
-  const { data: existing } = await supabase
-    .from("edge_function_rate_limits")
-    .select("request_count")
-    .eq("endpoint", endpoint)
-    .eq("client_key", clientKey)
-    .eq("window_start", windowStart.toISOString())
-    .single();
-
-  if (existing) {
-    if (existing.request_count >= REQUESTS_PER_MINUTE) {
-      return false;
-    }
-    await supabase
-      .from("edge_function_rate_limits")
-      .update({ request_count: existing.request_count + 1 })
-      .eq("endpoint", endpoint)
-      .eq("client_key", clientKey)
-      .eq("window_start", windowStart.toISOString());
-  } else {
-    await supabase.from("edge_function_rate_limits").insert({
-      endpoint,
-      client_key: clientKey,
-      request_count: 1,
-      window_start: windowStart.toISOString(),
-    });
-  }
-
-  return true;
-}
-
-function getClientKey(req: Request): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  const realIp = req.headers.get("x-real-ip");
-  if (realIp) {
-    return realIp;
-  }
-  return "unknown";
 }
 
 async function lookupPlaceId(
@@ -210,16 +169,16 @@ Deno.serve(async (req) => {
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    const clientKey = getClientKey(req);
-    const allowed = await checkRateLimit(supabase, "store-details", clientKey);
+    const userId = getUserIdFromRequest(req);
+    const rateLimitResult = await checkRateLimit(supabase, "store-details", req, userId);
 
-    if (!allowed) {
+    if (!rateLimitResult.allowed) {
       return new Response(JSON.stringify({ error: "Rate limit exceeded. Try again in a minute." }), {
         status: 429,
         headers: {
           "Content-Type": "application/json",
           "Access-Control-Allow-Origin": "*",
-          "Retry-After": "60",
+          "Retry-After": String(rateLimitResult.retryAfter || 60),
         },
       });
     }
@@ -329,6 +288,10 @@ Deno.serve(async (req) => {
         photoName: photo.name,
         width: photo.widthPx,
         height: photo.heightPx,
+        authorAttributions: photo.authorAttributions?.map((attr) => ({
+          displayName: attr.displayName,
+          uri: attr.uri,
+        })),
       })),
       reviews: (placeDetails.reviews?.slice(0, 5) || []).map((review) => ({
         author: review.authorAttribution?.displayName || "Anonymous",

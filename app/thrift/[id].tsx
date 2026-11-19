@@ -105,18 +105,38 @@ export default function ThriftDetailScreen() {
       ))}
 
       {storeDetails?.photos && storeDetails.photos.length > 0 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoScroll}>
-          {storeDetails.photos.map((photo, idx) => (
-            <Image
-              key={idx}
-              source={{
-                uri: `${supabaseUrl}/functions/v1/store-photo?photo=${encodeURIComponent(photo.photoName)}&listingId=${id}&maxWidth=800`,
-              }}
-              style={styles.storePhoto}
-              contentFit="cover"
-            />
-          ))}
-        </ScrollView>
+        <View style={styles.photosSection}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.photoScroll}>
+            {storeDetails.photos.map((photo, idx) => (
+              <View key={idx} style={styles.photoContainer}>
+                <Image
+                  source={{
+                    uri: `${supabaseUrl}/functions/v1/store-photo?photo=${encodeURIComponent(photo.photoName)}&listingId=${id}&maxWidth=800`,
+                  }}
+                  style={styles.storePhoto}
+                  contentFit="cover"
+                />
+                {photo.authorAttributions && photo.authorAttributions.length > 0 && (
+                  <View style={styles.photoAttribution}>
+                    {photo.authorAttributions[0].uri ? (
+                      <Text
+                        style={[styles.photoAttributionText, styles.photoAttributionLink]}
+                        onPress={() => Linking.openURL(photo.authorAttributions![0].uri!)}
+                        numberOfLines={1}
+                      >
+                        © {photo.authorAttributions[0].displayName}
+                      </Text>
+                    ) : (
+                      <Text style={styles.photoAttributionText} numberOfLines={1}>
+                        © {photo.authorAttributions[0].displayName}
+                      </Text>
+                    )}
+                  </View>
+                )}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
       )}
 
       <View style={styles.badge}>
@@ -268,8 +288,22 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   notFound: { color: COLORS.textSecondary },
   hero: { width: '100%', height: 200, borderRadius: 14, marginBottom: 16 },
-  photoScroll: { marginBottom: 16 },
-  storePhoto: { width: 200, height: 150, borderRadius: 10, marginRight: 8 },
+  photosSection: { marginBottom: 16 },
+  photoScroll: { marginBottom: 0 },
+  photoContainer: { marginRight: 8 },
+  storePhoto: { width: 200, height: 150, borderRadius: 10 },
+  photoAttribution: {
+    position: 'absolute',
+    bottom: 4,
+    left: 4,
+    right: 4,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  photoAttributionText: { color: '#fff', fontSize: 9 },
+  photoAttributionLink: { textDecorationLine: 'underline' },
   badge: {
     alignSelf: 'flex-start',
     backgroundColor: COLORS.thriftShop,

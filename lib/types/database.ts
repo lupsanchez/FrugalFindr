@@ -144,7 +144,12 @@ export interface StoreDetails {
   priceLevel?: string;
   openNow?: boolean;
   hours?: string[];
-  photos: Array<{ photoName: string; width: number; height: number }>;
+  photos: Array<{
+    photoName: string;
+    width: number;
+    height: number;
+    authorAttributions?: Array<{ displayName: string; uri?: string }>;
+  }>;
   reviews: Array<{
     author: string;
     authorUri?: string;

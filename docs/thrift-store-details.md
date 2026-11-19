@@ -22,6 +22,7 @@ Per the [Google Maps Platform Terms of Service](https://cloud.google.com/maps-pl
    - Browsers and CDNs may cache per the response headers (permitted client-side caching)
 3. **Attribution**: "Powered by Google" displayed below reviews ✅
 4. **Review author attribution**: Author name with link when available ✅
+5. **Photo author attribution**: Photo author name (with link when available) overlaid on each photo ✅
 
 **Cost Management**: Since we can't persistently cache, we rely on:
 - HTTP Cache-Control headers (1-hour client/CDN cache)
@@ -61,10 +62,17 @@ supabase secrets set GOOGLE_PLACES_API_KEY=your_actual_api_key_here
 
 ### 3. Deploy Edge Functions
 
+Both functions have JWT verification disabled (configured in `supabase/config.toml`) to support anonymous access and `<Image>` tags without Authorization headers. Deploy with:
+
 ```bash
-supabase functions deploy store-details
-supabase functions deploy store-photo
+supabase functions deploy store-details --no-verify-jwt
+supabase functions deploy store-photo --no-verify-jwt
 ```
+
+Security is enforced via:
+- Input validation (strict regex on photo names, place_id verification)
+- Rate limiting (10 req/min per IP or user ID)
+- Database checks (listing must exist and be active)
 
 ### 4. How Place IDs Are Populated
 
@@ -104,7 +112,13 @@ The `store-details` function returns normalized JSON:
     {
       "photoName": "places/ChIJ.../photos/...",
       "width": 800,
-      "height": 600
+      "height": 600,
+      "authorAttributions": [
+        {
+          "displayName": "Jane Smith",
+          "uri": "https://www.google.com/maps/contrib/..."
+        }
+      ]
     }
   ],
   "reviews": [
@@ -137,19 +151,38 @@ The thrift detail screen (`app/thrift/[id].tsx`) displays:
 - 📅 Weekly hours
 - 📞 Phone (tappable to call)
 - 🌐 Website link
-- 📸 Photo carousel (proxied server-side, no API key exposure)
+- 📸 Photo carousel (proxied server-side, no API key exposure) with author attribution overlays
 - 💬 Recent reviews (up to 5) with author attribution and links
 - 🏷️ "Powered by Google" attribution (required by Google's terms)
+- 📝 Photo author names overlaid on each image with links to their Google profiles
 - ⏳ Loading and error states
 
 ## Security & Abuse Protection
 
 - **API key never exposed to client**: Photos proxied server-side, API key only in edge function secrets
-- **Photo proxy validation**: Ensures `photoName` belongs to the listing's `place_id` (prevents arbitrary URL proxy)
-- **Rate limiting**: 10 requests/minute per IP for anonymous users (tracked in `edge_function_rate_limits` table)
+- **Photo proxy validation**:
+  - Strict regex: `^places/[A-Za-z0-9_-]+/photos/[A-Za-z0-9_-]+$` (prevents path traversal)
+  - Validates `photoName` belongs to the listing's `place_id`
+  - Rejects non-finite or out-of-range `maxWidth` values
+- **Rate limiting**: 10 requests/minute tracked in `edge_function_rate_limits` table
+  - Uses rightmost `x-forwarded-for` IP (Supabase's reliable client IP)
+  - Uses user ID for authenticated requests (higher trust)
+  - Shared helper at `supabase/functions/_shared/rate-limit.ts`
+  - Old rate limit rows cleaned up automatically (> 5 minutes old)
+  - Applied to both `store-details` and `store-photo` endpoints
+- **JWT verification disabled**: Set `verify_jwt = false` in `supabase/config.toml` for both functions
+  - `store-photo`: `<Image>` tags can't send Authorization headers
+  - `store-details`: Supports anonymous browsing of active listings
+  - Security relies on validation + rate limiting + place_id verification
 - **RLS on rate limits**: Service role only (no public access)
 - **Input validation**: `listingId` validated against database before API calls
 - **CORS configured** for Expo web builds
+
+Deploy with `--no-verify-jwt`:
+```bash
+supabase functions deploy store-details --no-verify-jwt
+supabase functions deploy store-photo --no-verify-jwt
+```
 
 ## Cost Optimization
 
