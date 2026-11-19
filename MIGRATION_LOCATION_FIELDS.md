@@ -37,12 +37,12 @@ supabase db push
 ### Option 2: Manual SQL Execution
 Run the SQL file directly in the Supabase SQL Editor:
 ```
-supabase/migrations/20260119000000_yard_sale_location_fields.sql
+supabase/migrations/20261119000100_yard_sale_location_fields.sql
 ```
 
 ### Option 3: Using psql
 ```bash
-psql "your-database-connection-string" -f supabase/migrations/20260119000000_yard_sale_location_fields.sql
+psql "your-database-connection-string" -f supabase/migrations/20261119000100_yard_sale_location_fields.sql
 ```
 
 ## Updated Components
@@ -119,10 +119,19 @@ FROM nearby_yard_sales(37.7749, -122.4194, 50000)
 LIMIT 5;
 ```
 
+## Migration Ordering
+
+This migration is timestamped `20261119000100` to run after:
+- `20260729000000_trust_payments_analytics.sql` (trust & safety, subscriptions, analytics)
+- `20261119000000` (user-agreements branch)
+
+The migration uses `IF NOT EXISTS` for column additions to support reruns.
+
 ## Security Notes
 
 - The migration maintains all existing RLS policies
 - Location hints are intentionally public (privacy-friendly, no exact coordinates)
 - Exact address/coordinates remain protected until sale opens
 - The `share_full_address` flag provides additional privacy control
-- No new permissions or grants are needed; existing grants cover the updated functions
+- Function signature changes: The migration drops old function overloads and re-applies explicit grants
+- Explicit `REVOKE` from `PUBLIC` and `anon` ensures only authenticated users can call create/update functions

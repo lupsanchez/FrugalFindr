@@ -1,12 +1,13 @@
 -- Add richer location fields to yard_sales table
 -- These fields support time-gated privacy: hints visible before sale opens, full address after
+-- Migration timestamp after 20260729000000_trust_payments_analytics.sql and 20261119000000 (user-agreements branch)
 
 ALTER TABLE public.yard_sales
-  ADD COLUMN neighborhood TEXT,
-  ADD COLUMN intersection TEXT,
-  ADD COLUMN landmark TEXT,
-  ADD COLUMN location_hint TEXT,
-  ADD COLUMN share_full_address BOOLEAN NOT NULL DEFAULT true;
+  ADD COLUMN IF NOT EXISTS neighborhood TEXT,
+  ADD COLUMN IF NOT EXISTS intersection TEXT,
+  ADD COLUMN IF NOT EXISTS landmark TEXT,
+  ADD COLUMN IF NOT EXISTS location_hint TEXT,
+  ADD COLUMN IF NOT EXISTS share_full_address BOOLEAN NOT NULL DEFAULT true;
 
 -- Update the public view to respect privacy for new fields
 DROP VIEW IF EXISTS public.yard_sales_public;
@@ -126,6 +127,12 @@ BEGIN
 END;
 $$;
 
+-- Drop old create_yard_sale signature (added optional params creates a new overload)
+DROP FUNCTION IF EXISTS public.create_yard_sale(
+  TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, DOUBLE PRECISION, DOUBLE PRECISION,
+  TEXT, TEXT, TEXT, TEXT, TEXT[], TEXT[], TEXT
+);
+
 -- Update create_yard_sale to accept new fields
 CREATE OR REPLACE FUNCTION public.create_yard_sale(
   p_title TEXT,
@@ -179,6 +186,11 @@ BEGIN
 END;
 $$;
 
+-- Drop old update_yard_sale_location signature (added optional params creates a new overload)
+DROP FUNCTION IF EXISTS public.update_yard_sale_location(
+  UUID, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT, TEXT, TEXT
+);
+
 -- Update update_yard_sale_location to accept new fields
 CREATE OR REPLACE FUNCTION public.update_yard_sale_location(
   p_id UUID,
@@ -215,5 +227,11 @@ BEGIN
 END;
 $$;
 
--- Grants remain the same; no new public functions to grant
--- The view and RPC grants are already in place from initial schema
+-- Re-apply grants after dropping and recreating functions
+-- Revoke from PUBLIC/anon first to ensure least privilege
+REVOKE ALL ON FUNCTION public.create_yard_sale FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.update_yard_sale_location FROM PUBLIC, anon;
+
+-- Grant only to authenticated users
+GRANT EXECUTE ON FUNCTION public.create_yard_sale TO authenticated;
+GRANT EXECUTE ON FUNCTION public.update_yard_sale_location TO authenticated;
