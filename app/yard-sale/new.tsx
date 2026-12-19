@@ -1,7 +1,7 @@
 import { format } from 'date-fns';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { AddressInput } from '@/components/AddressInput';
 import { ImagePickerGrid } from '@/components/ImagePickerGrid';
@@ -26,6 +26,11 @@ export default function NewYardSaleScreen() {
   const [startTime, setStartTime] = useState('08:00');
   const [endTime, setEndTime] = useState('14:00');
   const [geocoded, setGeocoded] = useState<GeocodeResult | null>(null);
+  const [neighborhood, setNeighborhood] = useState('');
+  const [intersection, setIntersection] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [locationHint, setLocationHint] = useState('');
+  const [shareFullAddress, setShareFullAddress] = useState(true);
   const [loading, setLoading] = useState(false);
 
   const tier = profile?.subscription_tier ?? 'free';
@@ -59,6 +64,11 @@ export default function NewYardSaleScreen() {
       p_tags: tags,
       p_image_paths: imagePaths,
       p_status: asDraft ? 'draft' : 'published',
+      p_neighborhood: neighborhood.trim() || null,
+      p_intersection: intersection.trim() || null,
+      p_landmark: landmark.trim() || null,
+      p_location_hint: locationHint.trim() || null,
+      p_share_full_address: shareFullAddress,
     });
 
     setLoading(false);
@@ -94,6 +104,48 @@ export default function NewYardSaleScreen() {
       <Input value={endTime} onChangeText={setEndTime} placeholder="End time (HH:MM)" />
 
       <AddressInput onGeocoded={setGeocoded} />
+
+      <Text style={styles.sectionTitle}>Location Hints (Optional)</Text>
+      <Text style={styles.sectionNote}>
+        These help people find your sale. They're always visible, even before your sale starts.
+      </Text>
+      <Input
+        value={neighborhood}
+        onChangeText={setNeighborhood}
+        placeholder="Neighborhood (e.g., Downtown, Oak Park)"
+      />
+      <Input
+        value={intersection}
+        onChangeText={setIntersection}
+        placeholder="Cross street (e.g., near Main & Oak)"
+      />
+      <Input
+        value={landmark}
+        onChangeText={setLandmark}
+        placeholder="Nearby landmark (e.g., across from City Hall)"
+      />
+      <Input
+        value={locationHint}
+        onChangeText={setLocationHint}
+        placeholder="Other location hint (e.g., blue house on corner)"
+        multiline
+        style={styles.textArea}
+      />
+
+      <View style={styles.switchRow}>
+        <View style={styles.switchLabel}>
+          <Text style={styles.switchText}>Share full address when sale starts</Text>
+          <Text style={styles.switchSubtext}>
+            If off, only city and hints are shown (more privacy)
+          </Text>
+        </View>
+        <Switch
+          value={shareFullAddress}
+          onValueChange={setShareFullAddress}
+          trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
+          thumbColor={shareFullAddress ? COLORS.primary : COLORS.textSecondary}
+        />
+      </View>
 
       <Text style={styles.limit}>
         Plan limit: {getLimitsForTier(tier).yard_sales_per_month} yard sales/month
@@ -144,5 +196,41 @@ const styles = StyleSheet.create({
   },
   draftBtn: {
     marginTop: 12,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  sectionNote: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    marginBottom: 12,
+    lineHeight: 18,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: COLORS.surface,
+    padding: 14,
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  switchLabel: {
+    flex: 1,
+    marginRight: 12,
+  },
+  switchText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  switchSubtext: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
   },
 });
