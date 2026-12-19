@@ -1,12 +1,13 @@
 import { useFonts } from 'expo-font';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 import { LoadingScreen } from '@/components/LoadingScreen';
+import { UserAgreementModal } from '@/components/ui/UserAgreementModal';
 import { COLORS } from '@/constants/AppConstants';
 
 export { ErrorBoundary } from 'expo-router';
@@ -14,9 +15,10 @@ export { ErrorBoundary } from 'expo-router';
 SplashScreen.preventAutoHideAsync();
 
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const { session, profile, loading } = useAuth();
+  const { session, profile, loading, hasAcceptedTerms, refreshTermsStatus, signOut } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const [showTermsModal, setShowTermsModal] = useState(false);
 
   useEffect(() => {
     if (loading) return;
@@ -33,17 +35,44 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     if (session && inAuth && authSegment !== 'onboarding') {
       if (!profile?.display_name) {
         router.replace('/(auth)/onboarding');
-      } else {
+      } else if (hasAcceptedTerms === false) {
+        setShowTermsModal(true);
+      } else if (hasAcceptedTerms === true) {
         router.replace('/(tabs)/map');
       }
     }
-  }, [session, profile, loading, segments, router]);
 
-  if (loading) {
+    if (session && !inAuth && profile?.display_name && hasAcceptedTerms === false) {
+      setShowTermsModal(true);
+    }
+  }, [session, profile, loading, hasAcceptedTerms, segments, router]);
+
+  const handleAcceptTerms = async () => {
+    setShowTermsModal(false);
+    await refreshTermsStatus();
+    router.replace('/(tabs)/map');
+  };
+
+  const handleDeclineTerms = async () => {
+    setShowTermsModal(false);
+    await signOut();
+    router.replace('/(auth)/login');
+  };
+
+  if (loading || (session && hasAcceptedTerms === null)) {
     return <LoadingScreen message="Starting FrugalFindr..." />;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      <UserAgreementModal
+        visible={showTermsModal}
+        onAccept={handleAcceptTerms}
+        onDecline={handleDeclineTerms}
+      />
+    </>
+  );
 }
 
 export default function RootLayout() {

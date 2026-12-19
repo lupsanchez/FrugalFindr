@@ -28,6 +28,20 @@ cp .env.example .env   # fill Supabase + Mapbox
 npx expo start --web
 ```
 
+### Database migrations
+
+After setting up Supabase, apply migrations:
+
+```bash
+# Using Supabase CLI
+supabase db push
+
+# Or apply via Supabase Dashboard SQL Editor
+# Copy contents from supabase/migrations/*.sql
+```
+
+See [docs/user-agreements.md](docs/user-agreements.md) for the user agreement feature.
+
 ### Marketing site
 
 ```bash

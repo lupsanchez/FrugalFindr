@@ -16,6 +16,16 @@ export interface Profile {
   created_at: string;
 }
 
+export interface UserAgreement {
+  id: string;
+  user_id: string;
+  terms_version: string;
+  accepted: boolean;
+  accepted_at: string | null;
+  declined_at: string | null;
+  created_at: string;
+}
+
 export interface Tag {
   id: number;
   name: string;
