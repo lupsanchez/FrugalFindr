@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { extractLatLng } from "../_shared/parse-location.ts";
 import { checkRateLimit } from "../_shared/rate-limit.ts";
 
 const GOOGLE_PLACES_API_KEY = Deno.env.get("GOOGLE_PLACES_API_KEY") ?? "";
@@ -205,19 +206,26 @@ Deno.serve(async (req) => {
         .single();
 
       if (fullListing) {
-        const lat = fullListing.location?.coordinates?.[1] ?? 0;
-        const lng = fullListing.location?.coordinates?.[0] ?? 0;
-
-        placeId = await lookupPlaceId(
-          supabase,
-          listingId,
-          fullListing.name,
-          fullListing.address_line,
-          fullListing.city,
-          fullListing.state,
-          lat,
-          lng
-        );
+        const coords = extractLatLng(fullListing.location);
+        if (coords) {
+          placeId = await lookupPlaceId(
+            supabase,
+            listingId,
+            fullListing.name,
+            fullListing.address_line,
+            fullListing.city,
+            fullListing.state,
+            coords.lat,
+            coords.lng
+          );
+        } else {
+          console.error(
+            `Could not extract coordinates from listing ${listingId} location:`,
+            typeof fullListing.location === "string"
+              ? fullListing.location.slice(0, 32) + "…"
+              : fullListing.location
+          );
+        }
       }
 
       if (!placeId) {
