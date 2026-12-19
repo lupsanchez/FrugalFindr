@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -88,6 +89,14 @@ export default function MapScreen() {
           {sales.length} yard sales · {listings.length} thrift spots
         </Text>
       </View>
+
+      <Pressable
+        style={styles.routesButton}
+        onPress={() => router.push('/routes')}
+      >
+        <Ionicons name="navigate" size={20} color="#fff" />
+        <Text style={styles.routesButtonText}>Routes</Text>
+      </Pressable>
     </View>
   );
 }
@@ -155,5 +164,26 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.text,
+  },
+  routesButton: {
+    position: 'absolute',
+    bottom: 60,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 24,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 4,
+    gap: 8,
+  },
+  routesButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '700',
   },
 });

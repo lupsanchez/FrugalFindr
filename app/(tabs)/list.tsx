@@ -1,6 +1,9 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   FlatList,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -17,6 +20,7 @@ import { useNearbyThrift } from '@/lib/hooks/useNearbyThrift';
 import { useNearbyYardSales } from '@/lib/hooks/useNearbyYardSales';
 
 export default function ListScreen() {
+  const router = useRouter();
   const { location, loading: locLoading } = useLocation();
   const [tagFilter, setTagFilter] = useState<string[]>([]);
 
@@ -44,10 +48,21 @@ export default function ListScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>Today&apos;s Finds</Text>
-        <Text style={styles.subtitle}>
-          Yard sale locations appear when the sale is live
-        </Text>
+        <View style={styles.headerTop}>
+          <View style={styles.headerText}>
+            <Text style={styles.title}>Today&apos;s Finds</Text>
+            <Text style={styles.subtitle}>
+              Yard sale locations appear when the sale is live
+            </Text>
+          </View>
+          <Pressable
+            style={styles.routesButton}
+            onPress={() => router.push('/routes')}
+          >
+            <Ionicons name="navigate" size={20} color={COLORS.primary} />
+            <Text style={styles.routesButtonText}>Routes</Text>
+          </Pressable>
+        </View>
         <TagSelector selected={tagFilter} onChange={setTagFilter} />
       </View>
 
@@ -114,6 +129,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
+  headerTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  headerText: {
+    flex: 1,
+  },
   title: {
     fontSize: 22,
     fontWeight: '800',
@@ -123,7 +147,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     marginTop: 4,
-    marginBottom: 8,
+  },
+  routesButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    gap: 6,
+    marginLeft: 12,
+  },
+  routesButtonText: {
+    color: COLORS.primary,
+    fontSize: 14,
+    fontWeight: '600',
   },
   list: {
     padding: 16,
